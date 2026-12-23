@@ -1,0 +1,180 @@
+{
+  "name": "WF04 - Content Review API",
+  "nodes": [
+    {
+      "id": "get-review",
+      "name": "GET Review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 180],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "wf04/review",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "load-review-data",
+      "name": "Load Review Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [480, 180],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COALESCE(jsonb_agg(to_jsonb(x) ORDER BY x.relevance_score DESC,x.topic_id),'[]'::jsonb) AS topics FROM (SELECT t.id AS topic_id,t.title,t.url,t.source,r.summary,r.key_features,r.use_cases,r.limitations,r.content_angles,r.sources,r.relevance_score,r.verification_status,COALESCE((SELECT jsonb_agg(jsonb_build_object('id',c.id,'content_type',c.content_type,'title',c.title,'body',c.body,'metadata',c.metadata,'status',c.status,'updated_at',c.updated_at) ORDER BY c.content_type) FROM contents c WHERE c.topic_id=t.id),'[]'::jsonb) AS contents FROM topics t JOIN topic_research r ON r.topic_id=t.id ORDER BY r.relevance_score DESC,t.id LIMIT 100) x;",
+        "options": {}
+      }
+    },
+    {
+      "id": "respond-review-data",
+      "name": "Respond Review Data",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [720, 180],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({success:true,topics:$json.topics}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "post-review-action",
+      "name": "POST Review Action",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 460],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wf04/review/action",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "validate-action",
+      "name": "Validate Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// WF04 - Validate Review Action\n// Mode: Run Once for All Items\n\nconst rawBody = $input.first().json.body;\n\nif (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {\n  throw new Error('JSON body required');\n}\n\n/** @type {any} */\nconst b = rawBody;\n\nconst action = String(b['action'] || '');\nconst allowedActions = ['verify_research', 'approve', 'reject'];\n\nif (!allowedActions.includes(action)) {\n  throw new Error('Invalid action');\n}\n\nconst topic_id = Number(b['topic_id']);\nconst content_id = action === 'verify_research' ? 0 : Number(b['content_id']);\n\nif (!Number.isSafeInteger(topic_id) || topic_id < 1) {\n  throw new Error('Invalid topic_id');\n}\n\nif (action !== 'verify_research' && (!Number.isSafeInteger(content_id) || content_id < 1)) {\n  throw new Error('Invalid content_id');\n}\n\nconst reviewer = String(b['reviewer'] || '').trim();\nconst notes = String(b['notes'] || '').trim();\n\nif (!reviewer || reviewer.length > 255 || notes.length > 2000) {\n  throw new Error('Reviewer/notes invalid');\n}\n\nif (action === 'verify_research' && b['confirm_sources_verified'] !== true) {\n  throw new Error('Sources must be verified');\n}\n\nif (action === 'approve' && b['confirm_content_reviewed'] !== true) {\n  throw new Error('Content review must be confirmed');\n}\n\nreturn [{\n  json: {\n    action,\n    topic_id,\n    content_id,\n    reviewer,\n    notes\n  }\n}];"
+      }
+    },
+    {
+      "id": "apply-review-action",
+      "name": "Apply Review Action",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [720, 460],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH verified AS (\n UPDATE topic_research r\n SET verification_status='verified',updated_at=NOW()\n WHERE $1::text='verify_research'\n AND r.topic_id=$2::bigint\n AND r.verification_status='needs_review'\n RETURNING r.topic_id,'needs_review'::text AS previous_status,'verified'::text AS new_status\n), target AS MATERIALIZED (\n SELECT c.id,c.topic_id,c.status::text AS previous_status\n FROM contents c\n WHERE $1::text IN ('approve','reject')\n AND c.id=$3::bigint\n AND c.topic_id=$2::bigint\n AND c.status::text IN ('draft','approved','rejected')\n FOR UPDATE\n), changed AS (\n UPDATE contents c\n SET status=CASE\n WHEN $1::text='approve' THEN 'approved'\n WHEN $1::text='reject' THEN 'rejected'\n ELSE c.status\n END,\n updated_at=NOW()\n FROM target t\n WHERE c.id=t.id AND c.topic_id=t.topic_id\n RETURNING c.id,c.topic_id,t.previous_status,c.status::text AS new_status\n), audit AS (\n INSERT INTO content_review_history(topic_id,content_id,action,previous_status,new_status,reviewer,notes)\n SELECT topic_id,NULL,$1::text,previous_status,new_status,$4::text,$5::text FROM verified\n UNION ALL\n SELECT topic_id,id,$1::text,previous_status,new_status,$4::text,$5::text FROM changed\n RETURNING id\n)\nSELECT $1::text AS action,\n (SELECT COUNT(*) FROM verified) AS research_updated,\n (SELECT COUNT(*) FROM changed) AS contents_updated,\n (SELECT COUNT(*) FROM audit) AS audit_saved;",
+        "options": {
+          "queryReplacement": "={{ [$json.action,$json.topic_id,$json.content_id,$json.reviewer,$json.notes] }}"
+        }
+      }
+    },
+    {
+      "id": "build-action-response",
+      "name": "Build Action Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// WF04 - Build Review Action Response\n\n/** @type {any} */\nconst r = $input.first().json;\n\nconst researchUpdated = Number(r['research_updated'] || 0);\nconst contentsUpdated = Number(r['contents_updated'] || 0);\nconst auditSaved = Number(r['audit_saved'] || 0);\n\nconst updated = researchUpdated + contentsUpdated;\nconst success = updated === 1 && auditSaved === 1;\n\nlet message = 'No eligible record changed';\n\nif (success) {\n  message = 'Saved';\n} else if (updated > 0 && auditSaved !== updated) {\n  message = 'Review update/audit mismatch';\n}\n\nreturn [{\n  json: {\n    success,\n    action: r['action'],\n    updated,\n    research_updated: researchUpdated,\n    contents_updated: contentsUpdated,\n    audit_saved: auditSaved,\n    message\n  }\n}];"
+      }
+    },
+    {
+      "id": "respond-action",
+      "name": "Respond Action",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1200, 460],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "GET Review": {
+      "main": [
+        [
+          {
+            "node": "Load Review Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Review Data": {
+      "main": [
+        [
+          {
+            "node": "Respond Review Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Review Action": {
+      "main": [
+        [
+          {
+            "node": "Validate Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Action": {
+      "main": [
+        [
+          {
+            "node": "Apply Review Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Review Action": {
+      "main": [
+        [
+          {
+            "node": "Build Action Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Action Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh"
+  },
+  "active": false
+}

@@ -1,0 +1,126 @@
+{
+  "name": "WF01 - GitHub Crawler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.github.com/search/repositories",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ 'created:>=' + $now.minus({days: 7}).toFormat('yyyy-MM-dd') + ' stars:>20' }}"
+            },
+            {
+              "name": "sort",
+              "value": "stars"
+            },
+            {
+              "name": "order",
+              "value": "desc"
+            },
+            {
+              "name": "per_page",
+              "value": "20"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "OpenSourceContentStudio"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "github-http-request",
+      "name": "Fetch GitHub Repositories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const response = $input.first().json;\nconst repositories = response.items ?? [];\n\nreturn repositories.map((repo) => ({\n  json: {\n    source: 'github',\n    source_id: String(repo.id),\n    title: repo.full_name,\n    url: repo.html_url,\n    description: repo.description ?? '',\n    score: repo.stargazers_count ?? 0,\n    status: 'collected'\n  }\n}));"
+      },
+      "id": "normalize-github",
+      "name": "Normalize GitHub Repositories",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO topics (source, source_id, title, url, description, score, status)\nVALUES ($1, $2, $3, $4, $5, $6, $7)\nON CONFLICT (url)\nDO UPDATE SET\n  score = EXCLUDED.score,\n  description = EXCLUDED.description,\n  updated_at = NOW()\nRETURNING id, title, url, score, status;",
+        "options": {
+          "queryReplacement": "={{ [$json.source, $json.source_id, $json.title, $json.url, $json.description, $json.score, $json.status] }}"
+        }
+      },
+      "id": "save-postgres",
+      "name": "Save Topics to PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [960, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch GitHub Repositories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch GitHub Repositories": {
+      "main": [
+        [
+          {
+            "node": "Normalize GitHub Repositories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize GitHub Repositories": {
+      "main": [
+        [
+          {
+            "node": "Save Topics to PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

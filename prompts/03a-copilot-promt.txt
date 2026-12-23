@@ -1,0 +1,39 @@
+Read the attached OpenSource Content Studio batch JSON.
+
+For every topic, execute its research_prompt.
+
+Complete the research first, then generate four
+original Vietnamese content drafts:
+
+1. Facebook post
+2. SEO blog article
+3. YouTube Shorts script
+4. TikTok script
+
+Preserve the original batch_id and every topic_id.
+
+Follow instructions.expected_response exactly.
+
+Every result must contain:
+- research
+- contents
+
+Every contents array must contain exactly:
+- facebook
+- blog
+- youtube_short
+- tiktok
+
+Use official sources and do not invent facts.
+
+Keep research.verification_status as needs_review.
+
+Return valid JSON only.
+
+Do not include Markdown code fences.
+
+Export the complete result as a JSON file named:
+
+research-content-results.json
+
+Do not omit any topic or content type.

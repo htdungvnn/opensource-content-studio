@@ -1,0 +1,20 @@
+{
+  "title": "Freefall: AI điều khiển máy tính bằng giọng nói",
+  "duration_seconds": 10,
+  "scenes": [
+    {
+      "start": 0,
+      "duration": 5,
+      "voiceover": "Freefall là một dự án AI điều khiển máy tính bằng giọng nói.",
+      "on_screen_text": "Freefall AI",
+      "visual_description": "Introduction to Freefall"
+    },
+    {
+      "start": 5,
+      "duration": 5,
+      "voiceover": "Dự án kết hợp màn hình, giọng nói và thao tác máy tính.",
+      "on_screen_text": "Voice + Screen + AI",
+      "visual_description": "AI computer control"
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+name: opensource-content-studio
+
+services:
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: studio-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: studio
+      TZ: Asia/Ho_Chi_Minh
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U studio -d studio
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    networks:
+      - studio-network
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ==========================================
+  # n8n Workflow Automation
+  # ==========================================
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:3.6.8
+    container_name: studio-n8n
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:5678:5678"
+
+    environment:
+      # PostgreSQL Connection
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: studio
+      DB_POSTGRESDB_USER: studio
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
+      # Security
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
+
+      # Timezone
+      GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
+      TZ: Asia/Ho_Chi_Minh
+
+      # Server
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+
+      # Runtime
+      NODE_ENV: production
+
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    networks:
+      - studio-network
+
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:5678/healthz
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  studio-renderer:
+    build:
+      context: ./renderer
+      dockerfile: Dockerfile
+
+    container_name: studio-renderer
+
+    environment:
+      NODE_ENV: production
+      INPUT_FILE: /app/input/sample.json
+      OUTPUT_FILE: /app/output/demo.mp4
+
+    volumes:
+      - ./renderer/input:/app/input:ro
+      - ./renderer/output:/app/output
+
+    shm_size: "1gb"
+    mem_limit: 3g
+
+    restart: "no"
+
+# ==========================================
+# Persistent Storage
+# ==========================================
+volumes:
+  postgres_data:
+    driver: local
+
+  n8n_data:
+    driver: local
+
+# ==========================================
+# Docker Network
+# ==========================================
+networks:
+  studio-network:
+    driver: bridge

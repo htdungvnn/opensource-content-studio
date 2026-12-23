@@ -1,0 +1,22 @@
+services:
+  appsmith:
+    image: appsmith/appsmith-ce:latest
+    container_name: studio-appsmith
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8080:80"
+
+    volumes:
+      - appsmith_data:/appsmith-stacks
+
+    networks:
+      - studio-network
+
+volumes:
+  appsmith_data:
+
+networks:
+  studio-network:
+    external: true
+    name: opensource-content-studio_studio-network

@@ -1,0 +1,140 @@
+{
+  "name": "WF02 - Hacker News Crawler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "hn-manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://hacker-news.firebaseio.com/v0/topstories.json",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "hn-fetch-ids",
+      "name": "Fetch Top Story IDs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const input = $input.all();\nconst first = input[0]?.json;\nlet ids = [];\n\nif (Array.isArray(first)) {\n  ids = first;\n} else if (input.length > 1) {\n  ids = input.map(item => item.json.id ?? item.json).filter(value => Number.isInteger(Number(value)));\n} else if (first && typeof first === 'object') {\n  ids = Object.values(first);\n}\n\nreturn ids.slice(0, 20).map(id => ({ json: { story_id: Number(id) } }));"
+      },
+      "id": "hn-select-ids",
+      "name": "Select Top 20 Stories",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://hacker-news.firebaseio.com/v0/item/{{ $json.story_id }}.json",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "hn-fetch-stories",
+      "name": "Fetch Story Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return $input.all()\n  .map(item => item.json)\n  .filter(story => story && story.type === 'story' && story.title)\n  .map(story => ({\n    json: {\n      source: 'hackernews',\n      source_id: String(story.id),\n      title: story.title,\n      url: story.url || `https://news.ycombinator.com/item?id=${story.id}`,\n      description: story.text || '',\n      score: story.score || 0,\n      status: 'collected'\n    }\n  }));"
+      },
+      "id": "hn-normalize",
+      "name": "Normalize Hacker News Stories",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO topics (source, source_id, title, url, description, score, status)\nVALUES ($1, $2, $3, $4, $5, $6, $7)\nON CONFLICT (url)\nDO UPDATE SET\n  score = EXCLUDED.score,\n  description = EXCLUDED.description,\n  updated_at = NOW()\nRETURNING id, title, url, score, status;",
+        "options": {
+          "queryReplacement": "={{ [$json.source, $json.source_id, $json.title, $json.url, $json.description, $json.score, $json.status] }}"
+        }
+      },
+      "id": "hn-save-postgres",
+      "name": "Save Hacker News to PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1440, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Top Story IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Top Story IDs": {
+      "main": [
+        [
+          {
+            "node": "Select Top 20 Stories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Top 20 Stories": {
+      "main": [
+        [
+          {
+            "node": "Fetch Story Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Story Details": {
+      "main": [
+        [
+          {
+            "node": "Normalize Hacker News Stories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Hacker News Stories": {
+      "main": [
+        [
+          {
+            "node": "Save Hacker News to PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
